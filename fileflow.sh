@@ -1,269 +1,244 @@
 #!/bin/bash
 
-TRASH_DIR="$HOME/.fileflow_trash"
-SHOW_HIDDEN=0
 BOLD='\033[1m'
 DIM='\033[2m'
 NC='\033[0m'
-ITEM=""
 ITEMS=()
+ITEM=""
 MESSAGE=""
 
-error()   { MESSAGE="Error: $1"; }
-success() { MESSAGE="$1"; }
-confirm() { local a; read -rp "$1 (y/n): " a; [[ "$a" =~ ^[Yy]([Ee][Ss])?$ ]]; }
-
-get_item() {
-    if [ -z "$1" ]; then
-        error "Please give an item number, e.g. 'delete 2'."; return 1
-    elif ! [[ "$1" =~ ^[0-9]+$ ]]; then
-        error "'$1' is not a number."; return 1
-    elif [ "$1" -lt 1 ] || [ "$1" -gt "${#ITEMS[@]}" ]; then
-        error "Item $1 does not exist. Choose 1 to ${#ITEMS[@]}."; return 1
+# Ask a yes/no question. Returns success only if the user types y or yes.
+confirm() {
+    read -rp "$1 (y/n): " answer
+    if [ "$answer" = "y" ] || [ "$answer" = "Y" ] || [ "$answer" = "yes" ]; then
+        return 0
     fi
-    ITEM="${ITEMS[$(($1 - 1))]}"
+    return 1
 }
 
+# Turn an item number into a name. The name is saved in ITEM.
+get_item() {
+    case "$1" in
+        "")        MESSAGE="Error: Please give an item number, e.g. 'delete 2'."; return 1 ;;
+        *[!0-9]*)  MESSAGE="Error: '$1' is not a number."; return 1 ;;
+    esac
+    if [ "$1" -lt 1 ] || [ "$1" -gt "${#ITEMS[@]}" ]; then
+        MESSAGE="Error: Item $1 does not exist. Choose 1 to ${#ITEMS[@]}."
+        return 1
+    fi
+    ITEM="${ITEMS[$1-1]}"
+}
+
+# Fill ITEMS with folders first, then files (hidden ones included)
 load_items() {
-    local entry dirs=() files=()
-    shopt -s nullglob
-    [ "$SHOW_HIDDEN" -eq 1 ] && shopt -s dotglob
-    for entry in *; do [ -d "$entry" ] && dirs+=("$entry") || files+=("$entry"); done
-    shopt -u nullglob dotglob
     ITEMS=()
-    while IFS= read -r entry; do [ -n "$entry" ] && ITEMS+=("$entry"); done \
-        < <(printf '%s\n' "${dirs[@]}" | sort -f; printf '%s\n' "${files[@]}" | sort -f)
+    shopt -s dotglob nullglob
+    for entry in *; do
+        if [ -d "$entry" ]; then
+            ITEMS+=("$entry")
+        fi
+    done
+    for entry in *; do
+        if [ ! -d "$entry" ]; then
+            ITEMS+=("$entry")
+        fi
+    done
+    shopt -u dotglob nullglob
 }
 
 show_listing() {
     clear
     load_items
-    echo -e "${BOLD}======================== FileFlow - File Manager ========================${NC}"
-    echo -e " Current Directory: $(pwd)"
-    echo -e "${BOLD}=========================================================================${NC}"
+    echo -e "${BOLD}=================== FileFlow - File Manager ===================${NC}"
+    echo " Current Directory: $(pwd)"
+    echo -e "${BOLD}===============================================================${NC}"
+    printf " ${BOLD}%-5s %-40s %s${NC}\n" "No." "Name" "Size"
 
-    local i item size width=20
-    for item in "${ITEMS[@]}"; do
-        [ $((${#item} + 2)) -gt "$width" ] && width=$((${#item} + 2))
-    done
-    width=$(( width * 5 / 3 ))
-    printf " ${BOLD}%-5s %-${width}s  %s${NC}\n" "No." "Name" "Size"
-    [ "${#ITEMS[@]}" -eq 0 ] && echo "   (this directory is empty)"
+    if [ "${#ITEMS[@]}" -eq 0 ]; then
+        echo "   (this directory is empty)"
+    fi
 
     for i in "${!ITEMS[@]}"; do
         item="${ITEMS[$i]}"
-        if [ -d "$item" ]; then item="$item/"; size="-"; else size=$(du -h "$item" 2>/dev/null | cut -f1); fi
-        printf " %-5s %-${width}s  %s\n" "$((i + 1))." "$item" "$size"
+        if [ -d "$item" ]; then
+            printf " %-5s %-40s %s\n" "$((i + 1))." "$item/" "-"
+        else
+            size=$(du -h "$item" 2>/dev/null | cut -f1)
+            printf " %-5s %-40s %s\n" "$((i + 1))." "$item" "$size"
+        fi
     done
 
-    local S="  ${DIM}|${NC}  "
-    echo -e "-------------------------------------------------------------------------"
+    S="  ${DIM}|${NC}  "
+    echo "---------------------------------------------------------------"
     echo -e " ${BOLD}COMMANDS:${NC}  ${DIM}(commands are not case-sensitive)${NC}"
-    echo -e " CD ${DIM}N${NC}${S}COPY ${DIM}N${NC}${S}MOVE ${DIM}N${NC}${S}RENAME ${DIM}N NAME${NC}${S}DELETE ${DIM}N${NC}${S}DELETE ${DIM}N${NC} -p"
-    echo -e " MAKE file ${DIM}NAME${NC}${S}MAKE folder ${DIM}NAME${NC}${S}SEARCH ${DIM}NAME${NC}${S}PERMISSION ${DIM}N MODE${NC}"
-    echo -e " BACK${S}TRASH${S}HELP${S}QUIT"
-    echo -e " ${DIM}N = item number  |  type \`help\` for full reference  |  \`trash\` to view deleted files${NC}"
-    [ -n "$MESSAGE" ] && { echo -e "\n $MESSAGE"; MESSAGE=""; }
+    echo -e " CD ${DIM}N${NC}${S}COPY ${DIM}N${NC}${S}MOVE ${DIM}N${NC}${S}RENAME ${DIM}N NAME${NC}${S}DELETE ${DIM}N${NC}"
+    echo -e " MAKE file ${DIM}NAME${NC}${S}MAKE folder ${DIM}NAME${NC}${S}BACK${S}HELP${S}QUIT"
+    echo -e " ${DIM}N = item number  |  type \`help\` for full reference${NC}"
+    if [ -n "$MESSAGE" ]; then
+        echo
+        echo " $MESSAGE"
+        MESSAGE=""
+    fi
     echo
 }
 
 show_help() {
     clear
-    echo -e "${BOLD}============================== HELP ==============================${NC}"
-    echo -e " Commands are not case-sensitive. ${DIM}N${NC} = the item number shown in the listing."
-    local fmt=" ${BOLD}%-26s${NC} %s\n"
-
-    echo -e "\n${BOLD} NAVIGATION${NC}"
-    printf "$fmt" "cd N"                  "Open folder number N."
-    printf "$fmt" "cd PATH"               "Jump to any path, e.g. 'cd /tmp' or 'cd ~'."
-    printf "$fmt" "back  /  cd .."        "Go up to the parent folder."
-    printf "$fmt" "hidden"                "Toggle showing hidden (dot) files."
-
-    echo -e "\n${BOLD} FILE OPERATIONS${NC}"
-    printf "$fmt" "copy N [DEST]"          "Copy item N to DEST. Asks for DEST if left out."
-    printf "$fmt" "move N [DEST]"          "Move item N to DEST. Asks for DEST if left out."
-    printf "$fmt" "rename N NEWNAME"       "Rename item N (it stays in the same folder)."
-    printf "$fmt" "delete N"               "Send item N to the trash (can be restored)."
-    printf "$fmt" "delete N -p"            "Erase item N for good (cannot be undone)."
-    printf "$fmt" "make file NAME"         "Create a new empty file called NAME."
-    printf "$fmt" "make folder NAME"       "Create a new folder called NAME."
-    printf "$fmt" "permission N MODE"      "Change permissions, e.g. 'permission 3 755'."
-
-    echo -e "\n${BOLD} FIND & RECOVER${NC}"
-    printf "$fmt" "search NAME"            "Find files/folders here and below matching NAME."
-    printf "$fmt" "trash"                  "View deleted files in the trash folder."
-
-    echo -e "\n${BOLD} OTHER${NC}"
-    printf "$fmt" "help"                   "Show this screen."
-    printf "$fmt" "quit  /  exit"          "Leave the file manager."
+    echo -e "${BOLD}============================ HELP ============================${NC}"
+    echo " Commands are not case-sensitive. N = the item number in the list."
+    echo " Hidden files and folders are always shown."
+    echo
+    echo -e "${BOLD} NAVIGATION${NC}"
+    echo "  cd N               Open folder number N"
+    echo "  cd PATH            Go to any path, e.g. 'cd /tmp' or 'cd ~'"
+    echo "  back  or  cd ..    Go up to the parent folder"
+    echo
+    echo -e "${BOLD} FILE OPERATIONS${NC}"
+    echo "  copy N [DEST]      Copy item N to DEST (asks for DEST if left out)"
+    echo "  move N [DEST]      Move item N to DEST (asks for DEST if left out)"
+    echo "  rename N NEWNAME   Rename item N in the same folder"
+    echo "  delete N           Delete item N permanently (asks for confirmation)"
+    echo "  make file NAME     Create a new empty file"
+    echo "  make folder NAME   Create a new folder"
+    echo
+    echo -e "${BOLD} OTHER${NC}"
+    echo "  help               Show this screen"
+    echo "  quit  or  exit     Leave the file manager"
     echo
     read -rp " Press Enter to go back..."
 }
 
 do_cd() {
-    local target="${1:-$HOME}"
-    if [[ "$target" =~ ^[0-9]+$ ]]; then
-        get_item "$target" || return
-        target="$ITEM"
-        [ -d "$target" ] || { error "'$target' is a file, not a directory."; return; }
+    target="$1"
+    if [ -z "$target" ]; then
+        target="$HOME"
     fi
-    target="${target/#\~/$HOME}"
+    # If a number was given, use the item with that number
+    case "$target" in
+        *[!0-9]*) ;;
+        *) get_item "$target" || return
+           target="$ITEM" ;;
+    esac
+    if [ "$target" = "~" ]; then
+        target="$HOME"
+    fi
+
     if [ ! -d "$target" ]; then
-        error "'$target' is not a directory."
-    elif [ ! -x "$target" ] || [ ! -r "$target" ]; then
-        error "Permission denied: cannot open '$target'."
+        MESSAGE="Error: '$target' is not a directory."
+    elif cd "$target" 2>/dev/null; then
+        MESSAGE="Moved into $(pwd)"
     else
-        cd "$target" && success "Moved into $(pwd)"
+        MESSAGE="Error: Permission denied, cannot open '$target'."
     fi
 }
 
-do_transfer() {
-    local action="$1" src dest="${3:-}" final
-    local verb; [ "$action" = "cp" ] && verb="Copied" || verb="Moved"
-    get_item "$2" || return
-    src="$ITEM"
-    [ -z "$dest" ] && read -rp "Destination path: " dest
-    dest="${dest/#\~/$HOME}"
-    [ -z "$dest" ] && { error "No destination given."; return; }
+do_copy() {
+    get_item "$1" || return
+    dest="$2"
+    if [ -z "$dest" ]; then
+        read -rp "Copy '$ITEM' to: " dest
+    fi
+    if [ -z "$dest" ]; then
+        MESSAGE="Error: No destination given."
+        return
+    fi
+    if cp -r -i -- "$ITEM" "$dest"; then
+        MESSAGE="Copied '$ITEM' to '$dest'."
+    else
+        MESSAGE="Error: Could not copy '$ITEM'."
+    fi
+}
 
-    final="$dest"
-    [ -d "$dest" ] && final="$dest/$(basename "$src")"
-    [ -e "$final" ] && { confirm "'$final' already exists. Overwrite?" || { MESSAGE="Cancelled."; return; }; }
-
-    if [ "$action" = "cp" ]; then cp -r -- "$src" "$dest" 2>/dev/null
-    else mv -- "$src" "$dest" 2>/dev/null; fi
-    [ $? -eq 0 ] && success "$verb '$src' to '$dest'." \
-                 || error "Could not process '$src' (check the path and permissions)."
+do_move() {
+    get_item "$1" || return
+    dest="$2"
+    if [ -z "$dest" ]; then
+        read -rp "Move '$ITEM' to: " dest
+    fi
+    if [ -z "$dest" ]; then
+        MESSAGE="Error: No destination given."
+        return
+    fi
+    if mv -i -- "$ITEM" "$dest"; then
+        MESSAGE="Moved '$ITEM' to '$dest'."
+    else
+        MESSAGE="Error: Could not move '$ITEM'."
+    fi
 }
 
 do_rename() {
-    local new="${2:-}"
     get_item "$1" || return
-    [ -z "$new" ] && read -rp "New name for '$ITEM': " new
-    if [ -z "$new" ]; then error "No new name given."
-    elif [[ "$new" == */* ]]; then error "A name cannot contain '/'. Use 'move' to relocate an item."
-    elif [ "$new" = "." ] || [ "$new" = ".." ]; then error "'$new' is not a valid name."
-    elif [ "$new" = "$ITEM" ]; then error "The new name is the same as the current name."
-    elif [ -e "$new" ] && ! [ "$new" -ef "$ITEM" ]; then error "'$new' already exists."
-    elif mv -- "$ITEM" "$new" 2>/dev/null; then success "Renamed '$ITEM' to '$new'."
-    else error "Could not rename '$ITEM' (check permissions)."; fi
+    new="$2"
+    if [ -z "$new" ]; then
+        read -rp "New name for '$ITEM': " new
+    fi
+    if [ -z "$new" ]; then
+        MESSAGE="Error: No new name given."
+    elif [ -e "$new" ]; then
+        MESSAGE="Error: '$new' already exists."
+    elif mv -- "$ITEM" "$new" 2>/dev/null; then
+        MESSAGE="Renamed '$ITEM' to '$new'."
+    else
+        MESSAGE="Error: Could not rename '$ITEM'."
+    fi
 }
 
 do_delete() {
-    local opt="${2:-}"
-    [ "$opt" = "-P" ] && opt="-p"
-    [ -n "$opt" ] && [ "$opt" != "-p" ] && { error "Unknown option '$opt'. Use 'delete N -p' to delete permanently."; return; }
     get_item "$1" || return
-    if [ "$opt" = "-p" ]; then
-        echo "WARNING: '$ITEM' will be permanently deleted and cannot be recovered."
-        [ -d "$ITEM" ] && echo "It is a directory containing $(find "$ITEM" | wc -l) item(s) including itself."
-        confirm "Are you sure?" || { MESSAGE="Permanent delete cancelled."; return; }
-        rm -rf -- "$ITEM" 2>/dev/null && [ ! -e "$ITEM" ] && success "'$ITEM' permanently deleted." \
-            || error "Could not delete '$ITEM' (permission denied?)."
-    else
-        mkdir -p "$TRASH_DIR" 2>/dev/null
-        mv -- "$ITEM" "$TRASH_DIR/${ITEM}_$(date +%Y%m%d%H%M%S)" 2>/dev/null && success "'$ITEM' moved to trash ($TRASH_DIR)." \
-            || error "Could not delete '$ITEM' (permission denied?)."
+    if [ -d "$ITEM" ]; then
+        echo "'$ITEM' is a folder. Everything inside it will also be deleted."
     fi
-}
-
-make_file() {
-    local name="$1"; [ -z "$name" ] && { error "Usage: make file FILENAME — no name given."; return; }
-    if [ -e "$name" ]; then error "'$name' already exists."
-    elif touch -- "$name" 2>/dev/null; then success "File '$name' created."
-    else error "Could not create file '$name' (check permissions)."; fi
-}
-
-make_folder() {
-    local name="$1"; [ -z "$name" ] && { error "Usage: make folder FOLDERNAME — no name given."; return; }
-    if [ -e "$name" ]; then error "'$name' already exists."
-    elif mkdir -- "$name" 2>/dev/null; then success "Folder '$name' created."
-    else error "Could not create folder '$name' (check permissions)."; fi
+    if ! confirm "Delete '$ITEM' permanently?"; then
+        MESSAGE="Delete cancelled."
+        return
+    fi
+    if rm -rf -- "$ITEM" 2>/dev/null && [ ! -e "$ITEM" ]; then
+        MESSAGE="'$ITEM' deleted."
+    else
+        MESSAGE="Error: Could not delete '$ITEM' (permission denied?)."
+    fi
 }
 
 do_make() {
-    case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in
-        file|f)           make_file "$2" ;;
-        folder|dir|d)     make_folder "$2" ;;
-        "")               error "Usage: make file FILENAME  or  make folder FOLDERNAME" ;;
-        *)                error "Unknown type '$1'. Use 'file' or 'folder'." ;;
-    esac
-}
-
-do_search() {
-    local pattern="${1:-}" count=0 path
-    [ -z "$pattern" ] && read -rp "Search for: " pattern
-    [ -z "$pattern" ] && { error "Search text cannot be empty."; return; }
-
-    clear
-    echo -e "${BOLD}Search results for '$pattern' in $(pwd)${NC}"
-    echo "--------------------------------------------------------------"
-    while IFS= read -r path; do
-        count=$((count + 1))
-        [ -d "$path" ] && echo " $count. ${path#./}/" || echo " $count. ${path#./}"
-    done < <(find . -mindepth 1 -iname "*$pattern*" 2>/dev/null | sort)
-    echo "--------------------------------------------------------------"
-    [ "$count" -eq 0 ] && echo " No matches found." || echo " $count match(es) found."
-    echo
-    read -rp " Press Enter to go back..."
-}
-
-do_permission() {
-    local mode="${2:-}"
-    get_item "$1" || return
-    if [ -z "$mode" ]; then
-        echo "Current permissions of '$ITEM': $(stat -c '%A (%a)' "$ITEM")"
-        read -rp "New mode (e.g. 755, 644, u+x, go-w): " mode
-    fi
-    if ! [[ "$mode" =~ ^[0-7]{3,4}$ || "$mode" =~ ^[ugoa]*[+=-][rwxXst]*(,[ugoa]*[+=-][rwxXst]*)*$ ]]; then
-        error "Invalid mode '$mode'. Use octal (e.g. 755) or symbolic (e.g. u+x)."
-    elif chmod "$mode" -- "$ITEM" 2>/dev/null; then
-        success "Permissions of '$ITEM' are now $(stat -c '%A (%a)' "$ITEM")."
+    type=$(echo "$1" | tr '[:upper:]' '[:lower:]')
+    name="$2"
+    if [ -z "$name" ]; then
+        MESSAGE="Error: Usage is 'make file NAME' or 'make folder NAME'."
+    elif [ -e "$name" ]; then
+        MESSAGE="Error: '$name' already exists."
+    elif [ "$type" = "file" ]; then
+        touch -- "$name" 2>/dev/null && MESSAGE="File '$name' created." \
+                                     || MESSAGE="Error: Could not create file '$name'."
+    elif [ "$type" = "folder" ]; then
+        mkdir -- "$name" 2>/dev/null && MESSAGE="Folder '$name' created." \
+                                     || MESSAGE="Error: Could not create folder '$name'."
     else
-        error "Could not change permissions (you may not own '$ITEM')."
+        MESSAGE="Error: Unknown type '$1'. Use 'file' or 'folder'."
     fi
 }
 
-do_trash() {
-    clear
-    echo -e "${BOLD}Trash: $TRASH_DIR${NC}"
-    echo "--------------------------------------------------------------"
-    if [ -n "$(ls -A "$TRASH_DIR" 2>/dev/null)" ]; then
-        ls -lhA "$TRASH_DIR" | tail -n +2
-        echo -e "\n To restore, run:  cd $TRASH_DIR  and use 'move N <path>'."
-    else
-        echo " The trash is empty."
-    fi
-    echo
-    read -rp " Press Enter to go back..."
-}
+# Start in the folder given as an argument, if any
+if [ -n "$1" ]; then
+    cd "$1" 2>/dev/null || MESSAGE="Cannot open '$1'. Starting in $(pwd)."
+fi
 
-trap 'echo; MESSAGE="Use the quit command to exit."' INT
-
-[ -n "$1" ] && { cd "$1" 2>/dev/null || { echo "Cannot open '$1'. Starting in $(pwd)."; sleep 1; }; }
-
+# Main loop: show the list, read a command, run it
 while true; do
     show_listing
-    read -rp " > " cmd arg1 arg2 arg3 || { echo; break; }
+    read -rp " > " cmd arg1 arg2 || break
     cmd=$(echo "$cmd" | tr '[:upper:]' '[:lower:]')
 
     case "$cmd" in
-        cd|open)                  do_cd "$arg1" ;;
-        back|..)                  do_cd ".." ;;
-        copy|cp)                  do_transfer cp "$arg1" "$arg2" ;;
-        move|mv)                  do_transfer mv "$arg1" "$arg2" ;;
-        rename|ren)               do_rename "$arg1" "$arg2${arg3:+ $arg3}" ;;
-        delete|del)               do_delete "$arg1" "$arg2" ;;
-        mkdir|make|mk|new)        do_make "$arg1" "$arg2" ;;
-        search|find)              do_search "$arg1${arg2:+ $arg2}" ;;
-        permission|permissions)   do_permission "$arg1" "$arg2" ;;
-        hidden)
-            SHOW_HIDDEN=$((1 - SHOW_HIDDEN))
-            [ "$SHOW_HIDDEN" -eq 1 ] && success "Hidden files shown." || success "Hidden files hidden." ;;
-        trash)                    do_trash ;;
-        help|h)                   show_help ;;
-        "")                       ;;
-        quit|exit|q)              echo "Goodbye!"; exit 0 ;;
-        *)                        error "Unknown command '$cmd'. Type 'help' to see all commands." ;;
+        cd)         do_cd "$arg1" ;;
+        back|..)    do_cd ".." ;;
+        copy)       do_copy "$arg1" "$arg2" ;;
+        move)       do_move "$arg1" "$arg2" ;;
+        rename)     do_rename "$arg1" "$arg2" ;;
+        delete)     do_delete "$arg1" ;;
+        make)       do_make "$arg1" "$arg2" ;;
+        help)       show_help ;;
+        quit|exit)  echo "Goodbye!"; exit 0 ;;
+        "")         ;;
+        *)          MESSAGE="Error: Unknown command '$cmd'. Type 'help' to see all commands." ;;
     esac
 done
